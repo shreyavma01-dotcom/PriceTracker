@@ -1,0 +1,17 @@
+import mongoose from 'mongoose';
+import Product from '../models/Products.js';
+import dotenv from 'dotenv';
+dotenv.config();
+await mongoose.connect(process.env.MONGO_URI);
+const total = await Product.countDocuments();
+const stores = await Product.distinct('store');
+const cats = await Product.distinct('category');
+const byStore = {};
+for (const s of stores) byStore[s] = await Product.countDocuments({store: s});
+const avg = await Product.aggregate([{$group:{_id:null,avg:{$avg:'$currentPrice'}}}]);
+console.log('Total:', total);
+console.log('Stores:', JSON.stringify(byStore));
+console.log('Categories:', JSON.stringify(cats));
+console.log('Avg price:', avg.pop()?.avg.toFixed(0));
+await mongoose.disconnect();
+process.exit(0);
