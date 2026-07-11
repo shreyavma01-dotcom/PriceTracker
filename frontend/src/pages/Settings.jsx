@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { Moon, Sun, Palette, Lock, Eye, EyeOff, RefreshCw, Activity, Zap, Image as ImageIcon } from 'lucide-react'
+import { Moon, Sun, Palette, Lock, Eye, EyeOff, Activity, Zap } from 'lucide-react'
 import { useTheme } from '../contexts/ThemeContext'
 import { useAuth } from '../contexts/AuthContext'
 import { triggerScrape, refreshImages, changePassword } from '../services/api'
+import StoreLogo from '../components/StoreLogo'
 
 export default function Settings() {
   const { user } = useAuth()
@@ -141,37 +142,22 @@ export default function Settings() {
             <span>All Stores</span>
           </button>
           <button className="st-scrape-btn st-scrape-amazon" onClick={() => handleScrape('amazon')} disabled={scraping}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M13.9 13.1c-.2.2-.5.3-.8.2-.3 0-.5-.2-.7-.4-1.3-1-2.9-1.5-4.5-1.5-2.5 0-4.9 1-6.7 2.7-.2.2-.5.3-.7.1-.2-.2-.3-.5-.1-.7 1.9-1.9 4.5-3 7.2-3 1.8 0 3.6.6 5.1 1.7.3.2.3.5.2.9zM14.9 11.2c-.2.3-.6.4-.9.2-1.4-.9-3.2-1.4-5-1.4-2.8 0-5.5 1.1-7.5 3-.3.2-.6.2-.8-.1-.2-.3-.2-.6.1-.8 2.2-2 5.2-3.1 8.2-3.1 2 0 3.9.6 5.5 1.6.3.2.4.6.2.9zM12.7 8.6c-.2.2-.5.3-.8.1-1.1-.7-2.5-1-3.9-1-2.2 0-4.3.9-5.9 2.5-.2.2-.5.3-.8 0-.2-.2-.2-.5 0-.8 1.7-1.7 4.1-2.7 6.6-2.7 1.6 0 3.2.4 4.5 1.2.3.1.4.5.3.7z"/></svg>
+            <StoreLogo store="amazon" size={18} />
             <span>Amazon</span>
           </button>
           <button className="st-scrape-btn st-scrape-flipkart" onClick={() => handleScrape('flipkart')} disabled={scraping}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><path d="M8 1L1 5v6l7 4 7-4V5L8 1zM4.5 7.5L8 9.5l3.5-2v-2L8 7.5 4.5 5.5v2z"/></svg>
+            <StoreLogo store="flipkart" size={18} />
             <span>Flipkart</span>
           </button>
           <button className="st-scrape-btn st-scrape-croma" onClick={() => handleScrape('croma')} disabled={scraping}>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor"><circle cx="8" cy="8" r="7"/><path d="M5 8h6M8 5v6" stroke="#fff" strokeWidth="1.5"/></svg>
+            <StoreLogo store="croma" size={18} />
             <span>Croma</span>
           </button>
         </div>
         {scrapeMsg && <p className="st-msg" style={{ marginTop: 12 }}>{scrapeMsg}</p>}
       </motion.div>
 
-      <motion.div className="rpt-card" initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 }}>
-        <div className="rpt-card-header">
-          <h2><ImageIcon size={18} /> Missing Images</h2>
-        </div>
-        <div className="st-row">
-          <div className="st-row-info">
-            <span className="st-row-title">Refresh Product Images</span>
-            <span className="st-row-desc">Recover missing product images from store pages.</span>
-          </div>
-          <button className="st-btn" onClick={handleFixImages} disabled={fixingImages}>
-            <RefreshCw size={14} className={fixingImages ? 'spin' : ''} />
-            {fixingImages ? 'Searching...' : 'Fix Images'}
-          </button>
-        </div>
-        {imageMsg && <p className="st-msg">{imageMsg}</p>}
-      </motion.div>
+     
       </>)}
     </div>
   )

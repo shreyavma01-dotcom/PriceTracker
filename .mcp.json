@@ -1,0 +1,107 @@
+{
+  "name": "price-tracker",
+  "version": "1.0.0",
+  "description": "MERN stack price tracker with cross-store comparison",
+  "servers": {
+    "price-tracker-api": {
+      "command": "node",
+      "args": ["backend/server.js"],
+      "env": {
+        "PORT": "5000",
+        "MONGODB_URI": "mongodb://127.0.0.1:27017/price_tracker",
+        "JWT_SECRET": "your-secret-here"
+      },
+      "cwd": "C:\\Users\\shrey\\Desktop\\Price Tracker\\backend"
+    },
+    "price-tracker-frontend": {
+      "command": "npm",
+      "args": ["run", "dev"],
+      "env": {
+        "VITE_API_URL": "http://localhost:5000/api"
+      },
+      "cwd": "C:\\Users\\shrey\\Desktop\\Price Tracker\\frontend"
+    }
+  },
+  "tools": {
+    "scrape-products": {
+      "description": "Trigger scraping for all or specific stores",
+      "server": "price-tracker-api",
+      "endpoint": "POST /api/scrape",
+      "params": {
+        "store": { "type": "string", "enum": ["amazon", "flipkart", "croma", "all"], "default": "all" }
+      }
+    },
+    "recategorize-products": {
+      "description": "Re-run category and brand detection on all products",
+      "server": "price-tracker-api",
+      "endpoint": "GET /api/products/recategorize"
+    },
+    "get-price-comparison": {
+      "description": "Get cross-store price comparison for a product",
+      "server": "price-tracker-api",
+      "endpoint": "GET /api/products/:id/comparison",
+      "params": {
+        "id": { "type": "string", "description": "Product ID" }
+      }
+    },
+    "get-product-groups": {
+      "description": "Get grouped products for comparison view",
+      "server": "price-tracker-api",
+      "endpoint": "GET /api/products/groups"
+    },
+    "get-price-drops": {
+      "description": "Get products with recent price drops",
+      "server": "price-tracker-api",
+      "endpoint": "GET /api/products/changes",
+      "params": {
+        "days": { "type": "number", "default": 7 },
+        "limit": { "type": "number", "default": 50 }
+      }
+    },
+    "get-analytics": {
+      "description": "Get price trends and cross-store savings",
+      "server": "price-tracker-api",
+      "endpoint": "GET /api/analytics",
+      "params": {
+        "days": { "type": "number", "default": 30 }
+      }
+    },
+    "create-price-watch": {
+      "description": "Create a price alert for a product",
+      "server": "price-tracker-api",
+      "endpoint": "POST /api/watches",
+      "params": {
+        "productId": { "type": "string" },
+        "targetPrice": { "type": "number" }
+      }
+    },
+    "list-price-watches": {
+      "description": "List user's price watches",
+      "server": "price-tracker-api",
+      "endpoint": "GET /api/watches"
+    },
+    "get-scrape-logs": {
+      "description": "Get scraping job logs (admin only)",
+      "server": "price-tracker-api",
+      "endpoint": "GET /api/scrape/logs"
+    }
+  },
+  "resources": {
+    "products": {
+      "uri": "mongodb://127.0.0.1:27017/price_tracker/products",
+      "description": "Product collection with prices, categories, brands"
+    },
+    "price-history": {
+      "uri": "mongodb://127.0.0.1:27017/price_tracker/pricehistories",
+      "description": "Price change history with old/new prices and percentages"
+    },
+    "users": {
+      "uri": "mongodb://127.0.0.1:27017/price_tracker/users",
+      "description": "User accounts with roles (admin/user)"
+    },
+    "scrape-logs": {
+      "uri": "mongodb://127.0.0.1:27017/price_tracker/scrapelogs",
+      "description": "Scraping job logs with per-store breakdown"
+    }
+  }
+}

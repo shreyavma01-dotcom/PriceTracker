@@ -1,25 +1,24 @@
 import { Router } from "express";
-import { authMiddleware } from "../middleware/auth.js";
 import {
   getProducts,
   getProductById,
   getPriceHistory,
-  getPriceComparison,
   getSavingsOpportunities,
   getPriceChangeEvents,
-  getProductGroups,
-  recategorizeProducts,
+  getLiveComparison,
+  getSimilarProducts,
+  cleanFalseMatches,
 } from "../controllers/productController.js";
 
 const router = Router();
 
 router.get("/", getProducts);
-router.get("/groups", getProductGroups);
 router.get("/savings", getSavingsOpportunities);
 router.get("/changes", getPriceChangeEvents);
-router.get("/recategorize", authMiddleware, recategorizeProducts);
 router.get("/:id", getProductById);
 router.get("/:id/history", getPriceHistory);
-router.get("/:id/comparison", getPriceComparison);
+router.get("/:id/compare", getLiveComparison);
+router.get("/:id/similar", getSimilarProducts);
+router.post("/clean-false-matches", cleanFalseMatches);
 
 export default router;

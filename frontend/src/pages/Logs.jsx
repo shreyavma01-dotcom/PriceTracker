@@ -4,6 +4,7 @@ import { motion } from 'framer-motion'
 import { getScrapeLogs } from '../services/api'
 import { useAuth } from '../contexts/AuthContext'
 import { Clock, CheckCircle, AlertTriangle, XCircle } from 'lucide-react'
+import StoreLogo from '../components/StoreLogo'
 
 const statusIcon = {
   success: <CheckCircle size={16} />,
@@ -24,9 +25,7 @@ const STORE_LABELS = {
 }
 
 function storeBadge(store) {
-  const info = STORE_LABELS[store]
-  if (!info) return <span className="log-store-badge">{store}</span>
-  return <span className="log-store-badge" style={{ borderColor: info.color, color: info.color }}>{info.label}</span>
+  return <StoreLogo store={store} size={12} label={store} />
 }
 
 export default function Logs() {
@@ -64,9 +63,9 @@ export default function Logs() {
               variants={{ hidden: { opacity: 0, x: -10 }, show: { opacity: 1, x: 0 } }}
             >
               <div className="log-header">
-                <span className="log-status-icon">{statusIcon[log.status] || <Clock size={16} />}</span>
+             <span className="log-status-icon">{statusIcon[log.status] || <Clock size={16} />}</span>
                 <span className="log-status-badge">{log.status}</span>
-                {storeBadge(log.store)}
+               
                 <span className="log-time">{new Date(log.timestamp).toLocaleString()}</span>
               </div>
               <div className="log-details">

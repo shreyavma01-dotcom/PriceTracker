@@ -1,3 +1,0 @@
-◇ injected env (2) from .env // tip: ⌘ multiple files { path: ['.env.local', '.env'] }
-Server running on port 5000
-{ host: '127.0.0.1', name: 'price_tracker' }

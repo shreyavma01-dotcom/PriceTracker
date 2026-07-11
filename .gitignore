@@ -1,11 +1,23 @@
 node_modules/
-.env
+.env*
 
 dist/
 build/
-
 coverage/
 
-.vscode/
+*.log
+logs/
+
+.cache/
+ms-playwright/
+
+backend/debug/
 
 .DS_Store
+Thumbs.db
+
+.vscode/
+.idea/
+*.swp
+*.swo
+

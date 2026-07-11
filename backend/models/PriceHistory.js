@@ -1,7 +1,7 @@
 import mongoose from "mongoose";
 
 const priceHistorySchema = new mongoose.Schema({
-  productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true, index: true },
+  productId: { type: mongoose.Schema.Types.ObjectId, required: true, index: true },
   storeName: { type: String, enum: ["amazon", "flipkart", "croma"], required: true },
   oldPrice: { type: Number },
   newPrice: { type: Number, required: true },

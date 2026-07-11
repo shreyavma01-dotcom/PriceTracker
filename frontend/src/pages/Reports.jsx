@@ -2,6 +2,7 @@ import { motion } from 'framer-motion'
 import { TrendingDown, TrendingUp, Package, Store, BarChart3, Zap } from 'lucide-react'
 import { useReports } from '../hooks/useReports'
 import { TopMoversChart } from '../components/Charts'
+import StoreLogo from '../components/StoreLogo'
 
 
 export default function Reports() {
@@ -166,7 +167,7 @@ export default function Reports() {
         <div className="rpt-store-grid">
           {storeBreakdown.map((s) => (
             <div key={s.store} className="rpt-store-card">
-              <span className={`rpt-store-badge store-${s.store}`}>{s.store}</span>
+              <StoreLogo store={s.store} size={14} label={s.store} />
               <div className="rpt-store-stat">
                 <span className="rpt-store-count">{s.count}</span>
                 <span className="rpt-store-label">products</span>

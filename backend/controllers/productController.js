@@ -1,32 +1,106 @@
-import Product from "../models/Products.js";
+import CanonicalProduct from "../models/CanonicalProduct.js";
 import PriceHistory from "../models/PriceHistory.js";
+import { getSimilarProducts as getSimProducts } from "../services/similarityEngine.js";
+
 
 export async function getProducts(req, res) {
   try {
-    const { search, category, store, page = 1, limit = 12, sort = "-lastChecked" } = req.query;
-    const filter = { isActive: true };
+    const { search, category, store, brand, minPrice, maxPrice, sort, minDiscount, minRating, page = 1, limit = 12 } = req.query;
 
+    // Build base filter
+    const match = {};
     if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: "i" } },
+      match.$or = [
+        { normalizedTitle: { $regex: search, $options: "i" } },
         { brand: { $regex: search, $options: "i" } },
         { category: { $regex: search, $options: "i" } },
+        { modelNumber: { $regex: search, $options: "i" } },
       ];
     }
-    if (category) filter.category = category;
-    if (store) filter.store = store;
+    if (category) match.category = category;
+    if (store) match["stores.store"] = store;
+    if (brand) {
+      const brands = brand.split(",").map(b => b.trim()).filter(Boolean);
+      if (brands.length) match.brand = { $in: brands };
+    }
+    if (minPrice || maxPrice) {
+      match.cheapestPrice = {};
+      if (minPrice) match.cheapestPrice.$gte = Number(minPrice);
+      if (maxPrice) match.cheapestPrice.$lte = Number(maxPrice);
+    }
 
-    const total = await Product.countDocuments(filter);
-    const products = await Product.find(filter)
-      .sort(sort)
-      .skip((page - 1) * Number(limit))
-      .limit(Number(limit))
-      .lean();
+    // Aggregation pipeline with computed discount/rating fields
+    const pipeline = [{ $match: match }];
 
-    const categories = await Product.distinct("category", { isActive: true });
-    const stores = await Product.distinct("store", { isActive: true });
+    pipeline.push({
+      $addFields: {
+        maxDiscount: {
+          $max: {
+            $map: {
+              input: "$stores",
+              as: "s",
+              in: {
+                $cond: [
+                  { $gt: ["$$s.originalPrice", 0] },
+                  { $divide: [{ $subtract: ["$$s.originalPrice", "$$s.currentPrice"] }, "$$s.originalPrice"] },
+                  0,
+                ],
+              },
+            },
+          },
+        },
+        avgRating: { $avg: "$stores.rating" },
+      },
+    });
 
-    res.json({ products, total, page: Number(page), totalPages: Math.ceil(total / Number(limit)), categories, stores });
+    if (minDiscount) {
+      pipeline.push({ $match: { maxDiscount: { $gte: Number(minDiscount) / 100 } } });
+    }
+    if (minRating) {
+      pipeline.push({ $match: { avgRating: { $gte: Number(minRating) } } });
+    }
+
+    // Count total matching documents
+    const countResult = await CanonicalProduct.aggregate([...pipeline, { $count: "total" }]);
+    const total = countResult[0]?.total || 0;
+
+    // Sort
+    const sortMap = {
+      price_asc: { cheapestPrice: 1 },
+      price_desc: { cheapestPrice: -1 },
+      discount: { maxDiscount: -1, cheapestPrice: 1 },
+      rating: { avgRating: -1, cheapestPrice: 1 },
+    };
+    const sortObj = sortMap[sort] || { matchedStores: -1, cheapestPrice: 1 };
+    pipeline.push({ $sort: sortObj });
+    pipeline.push({ $skip: (Number(page) - 1) * Number(limit) });
+    pipeline.push({ $limit: Number(limit) });
+
+    const canonicals = await CanonicalProduct.aggregate(pipeline);
+
+    const categories = await CanonicalProduct.distinct("category");
+    const stores = await CanonicalProduct.distinct("stores.store");
+    const brands = await CanonicalProduct.distinct("brand");
+
+    const products = canonicals.map(c => ({
+      _id: c._id,
+      name: c.normalizedTitle,
+      brand: c.brand,
+      category: c.category,
+      modelNumber: c.modelNumber,
+      currentPrice: c.cheapestPrice,
+      originalPrice: Math.max(...(c.stores.map(s => s.originalPrice || s.currentPrice))),
+      cheapestStore: c.cheapestStore,
+      storeCount: c.matchedStores,
+      stores: c.stores,
+      image: c.stores.find(s => s.image)?.image || "",
+      specifications: c.specifications,
+      ...(c.specifications || {}),
+      priceChange: 0,
+      lastChecked: c.updatedAt,
+    }));
+
+    res.json({ products, total, page: Number(page), totalPages: Math.ceil(total / Number(limit)), categories, stores, brands });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -34,9 +108,24 @@ export async function getProducts(req, res) {
 
 export async function getProductById(req, res) {
   try {
-    const product = await Product.findById(req.params.id).lean();
+    const product = await CanonicalProduct.findById(req.params.id).lean();
     if (!product) return res.status(404).json({ error: "Product not found" });
-    res.json(product);
+    res.json({
+      _id: product._id,
+      name: product.normalizedTitle,
+      brand: product.brand,
+      category: product.category,
+      modelNumber: product.modelNumber,
+      currentPrice: product.cheapestPrice,
+      cheapestStore: product.cheapestStore,
+      storeCount: product.matchedStores,
+      stores: product.stores,
+      specifications: product.specifications,
+      ...(product.specifications || {}),
+      image: product.stores.find(s => s.image)?.image || "",
+      inStock: product.stores.some(s => s.availability),
+      updatedAt: product.updatedAt,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -44,76 +133,8 @@ export async function getProductById(req, res) {
 
 export async function getPriceHistory(req, res) {
   try {
-    const history = await PriceHistory.find({ productId: req.params.id })
-      .sort({ detectedAt: -1 })
-      .limit(90)
-      .lean();
+    const history = await PriceHistory.find({ productId: req.params.id }).sort({ detectedAt: -1 }).limit(90).lean();
     res.json(history.reverse());
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-}
-
-export async function getPriceComparison(req, res) {
-  try {
-    const product = await Product.findById(req.params.id).lean();
-    if (!product) return res.status(404).json({ error: "Product not found" });
-
-    // Find products with the same match key across other stores
-    const matchKey = getMatchKey(product.name, product.brand || "");
-    const raw = matchKey
-      ? await Product.find({
-          _id: { $ne: product._id },
-          isActive: true,
-        })
-          .lean()
-          .then((all) => all.filter((p) => getMatchKey(p.name, p.brand || "") === matchKey))
-      : [];
-
-    // Deduplicate by store — keep cheapest per store, EXCLUDE current product's store
-    const storeMap = {};
-    for (const p of raw) {
-      if (p.store === product.store) continue;
-      if (
-        !storeMap[p.store] ||
-        p.currentPrice < storeMap[p.store].currentPrice
-      ) {
-        storeMap[p.store] = p;
-      }
-    }
-    const alternatives = Object.values(storeMap);
-
-    // Calculate best deal across all (including current product)
-    const all = [product, ...alternatives];
-    const cheapest = all.reduce((best, p) =>
-      p.currentPrice < best.currentPrice ? p : best
-    );
-    const savings = all
-      .filter((p) => p.currentPrice > cheapest.currentPrice)
-      .map((p) => ({
-        name: p.name,
-        store: p.store,
-        price: p.currentPrice,
-        extraCost: p.currentPrice - cheapest.currentPrice,
-        extraPercent: Math.round(
-          ((p.currentPrice - cheapest.currentPrice) / p.currentPrice) * 100
-        ),
-        url: p.url,
-        image: p.image,
-        rating: p.rating,
-      }))
-      .sort((a, b) => a.extraCost - b.extraCost);
-
-    const cheapestDeal = {
-      name: cheapest.name,
-      store: cheapest.store,
-      price: cheapest.currentPrice,
-      url: cheapest.url,
-      image: cheapest.image,
-      rating: cheapest.rating,
-    };
-
-    res.json({ product, alternatives, cheapestDeal, savings });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -122,181 +143,35 @@ export async function getPriceComparison(req, res) {
 export async function getSavingsOpportunities(req, res) {
   try {
     const { limit = 20 } = req.query;
-
-    // Top price drops
-    const topDrops = await Product.find({
-      priceChange: { $lt: 0 },
-      isActive: true,
-    })
-      .sort({ priceChange: 1 })
+    const topDrops = await CanonicalProduct.find({})
+      .sort({ cheapestPrice: 1 })
       .limit(Number(limit))
       .lean();
+    const biggestDiscounts = topDrops.filter(c => c.stores.some(s => (s.originalPrice || 0) > s.currentPrice));
+    const cheapest = topDrops;
 
-    // Biggest absolute discounts (currentPrice < originalPrice)
-    const biggestDiscounts = await Product.aggregate([
-      { $match: { isActive: true, originalPrice: { $gt: 0 }, $expr: { $lt: ["$currentPrice", "$originalPrice"] } } },
-      { $sort: { originalPrice: -1 } },
-      { $limit: Number(limit) },
-    ]);
+    const formattedDrops = topDrops.map(c => ({
+      _id: c._id,
+      name: c.normalizedTitle,
+      brand: c.brand,
+      category: c.category,
+      currentPrice: c.cheapestPrice,
+      cheapestStore: c.cheapestStore,
+      storeCount: c.matchedStores,
+      stores: c.stores,
+      priceChange: c.stores.reduce((min, s) => {
+        const diff = ((s.originalPrice || s.currentPrice) - s.currentPrice);
+        return Math.min(min, diff);
+      }, 0),
+    }));
 
-    // Cheapest products across all stores
-    const cheapest = await Product.find({ isActive: true })
-      .sort({ currentPrice: 1 })
-      .limit(Number(limit))
-      .lean();
-
-    res.json({ topDrops, biggestDiscounts, cheapest });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-}
-
-export function getMatchKey(name, brand = "") {
-  let s = name.toLowerCase();
-
-  // Remove store names
-  s = s.replace(/\b(amazon(\.(in|com))?|flipkart|croma)\b/g, "");
-
-  // Remove brand from name to prevent word variants
-  if (brand) {
-    s = s.replace(new RegExp(`\\b${brand.toLowerCase().replace(/[^a-z0-9]/g, "")}\\b`, "g"), "");
-  }
-
-  // Normalize capacity: "128 gb" -> "128gb"
-  s = s.replace(/(\d+)\s*(gb|tb|mb)\b/g, "$1$2");
-
-  // Extract capacity
-  const capMatch = s.match(/\b(\d+(?:gb|tb|mb))\b/);
-  const capacity = capMatch ? capMatch[1] : "";
-
-  // Remove capacity and ALL other numbers (model numbers, years)
-  s = s.replace(/\b\d+(?:gb|tb|mb)?\b/g, "");
-
-  // Expanded noise words — specs, features, generic terms
-  s = s.replace(
-    /\b(the|a|an|for|with|and|by|of|in|on|at|to|new|latest|original|genuine|official|authorized|best|premium|ultra|class|series|type|model|memory|card|storage|drive|flash|usb|external|internal|portable|light|weight|slim|thin|fast|speed|high|plus|inch|inches|cm|mm|color|colour|black|white|blue|red|green|grey|gray|silver|gold|pink|purple|orange|brown|led|lcd|ips|fhd|uhd|qhd|wuxga|mini|micro|nano|super|hyper|turbo|max|elite|edition|version|gen|generation|built|wifi|wi-fi|bluetooth|bt|nfc|gps|4k|8k|fps|mp|mah|volt|watts|rgb|android|ios|windows|linux|chip|processor|cpu|gpu|graphics|display|screen|camera|battery|charger|charging|wireless|fast|quick|support|technology|tech|design|feature|function|button|touch|id|face|dual|triple|quad|single|multiple|smart|intelligent|connected|connectivity|network|sim|slot|tray|hybrid|standby|talk|time|hours|minutes|seconds|grade|condition|refurbished|renewed|used|open|box|pack|packaging|retail|sealed|warranty|guarantee|return|policy|shipping|delivery|dispatch|free|emi|cashback|offer|deal|save|discount|price|value|mrp|strike|rate|cost|rupee|rs)\b/g,
-    ""
-  );
-
-  // Remove special chars, normalize whitespace
-  s = s.replace(/[^a-z\s]/g, " ");
-  s = s.replace(/\s+/g, " ").trim();
-
-  // Take first 3 meaningful words (3+ chars)
-  const words = s
-    .split(" ")
-    .filter((w) => w.length >= 3)
-    .slice(0, 3)
-    .sort();
-
-  const keyParts = [];
-  if (brand) keyParts.push(brand.toLowerCase().replace(/[^a-z0-9]/g, ""));
-  if (capacity) keyParts.push(capacity);
-  keyParts.push(...words);
-
-  return keyParts.join("_") || name.toLowerCase().slice(0, 30);
-}
-
-export async function getProductGroups(req, res) {
-  try {
-    const { search, category, store } = req.query;
-    const filter = { isActive: true };
-    if (search) {
-      filter.$or = [
-        { name: { $regex: search, $options: "i" } },
-        { brand: { $regex: search, $options: "i" } },
-        { category: { $regex: search, $options: "i" } },
-      ];
-    }
-    if (category) filter.category = category;
-    if (store) filter.store = store;
-
-    const products = await Product.find(filter).lean();
-
-    // Group by normalized match key
-    const rawGroups = {};
-    for (const p of products) {
-      const key = getMatchKey(p.name, p.brand || "");
-      if (!rawGroups[key]) rawGroups[key] = [];
-      rawGroups[key].push(p);
-    }
-
-    // Process each group: deduplicate by store (cheapest per store)
-    const groups = Object.entries(rawGroups)
-      .map(([key, items]) => {
-        const storeMap = {};
-        for (const item of items) {
-          if (
-            !storeMap[item.store] ||
-            item.currentPrice < storeMap[item.store].currentPrice
-          ) {
-            storeMap[item.store] = item;
-          }
-        }
-        const storeItems = Object.values(storeMap);
-
-        const hasComparisons = storeItems.length >= 2;
-        const sorted = [...storeItems].sort(
-          (a, b) => a.currentPrice - b.currentPrice
-        );
-        const best = sorted[0];
-        const worst = sorted[sorted.length - 1];
-        const savings = hasComparisons
-          ? worst.currentPrice - best.currentPrice
-          : 0;
-        const savingsPercent =
-          hasComparisons && worst.currentPrice > 0
-            ? Math.round((savings / worst.currentPrice) * 100)
-            : 0;
-
-        return {
-          key,
-          items: storeItems,
-          best,
-          worst,
-          stores: [...new Set(storeItems.map((i) => i.store))],
-          storeCount: storeItems.length,
-          hasComparisons,
-          savings,
-          savingsPercent,
-        };
-      });
-
-    res.json({ groups });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-}
-
-export async function recategorizeProducts(req, res) {
-  if (req.user?.role !== "admin") return res.status(403).json({ error: "Admin only" })
-  try {
-    const { deriveCategory, deriveBrand } = await import("../services/scraper.js")
-    const products = await Product.find({ isActive: true })
-    let catUpdated = 0
-    let brandUpdated = 0
-    for (const product of products) {
-      let changed = false
-      const newCat = deriveCategory(product.name)
-      if (newCat !== product.category) {
-        product.category = newCat
-        catUpdated++
-        changed = true
-      }
-      const newBrand = deriveBrand(product.name)
-      if (newBrand && newBrand !== product.brand) {
-        product.brand = newBrand
-        brandUpdated++
-        changed = true
-      }
-      if (changed) await product.save()
-    }
     res.json({
-      message: `Recategorized ${catUpdated} categories, ${brandUpdated} brands of ${products.length} products`,
-      catUpdated, brandUpdated, total: products.length,
-    })
+      topDrops: formattedDrops.filter(d => d.priceChange < 0).slice(0, Number(limit)),
+      biggestDiscounts: biggestDiscounts.slice(0, Number(limit)),
+      cheapest: formattedDrops.slice(0, Number(limit)),
+    });
   } catch (err) {
-    res.status(500).json({ error: err.message })
+    res.status(500).json({ error: err.message });
   }
 }
 
@@ -305,54 +180,197 @@ export async function getPriceChangeEvents(req, res) {
     const { days = 7, limit = 50 } = req.query;
     const since = new Date();
     since.setDate(since.getDate() - Number(days));
-
     const pipeline = [
       { $match: { detectedAt: { $gte: since } } },
       { $sort: { detectedAt: -1 } },
       { $limit: Number(limit) },
-      {
-        $lookup: {
-          from: "products",
-          localField: "productId",
-          foreignField: "_id",
-          as: "product",
-        },
-      },
+      { $lookup: { from: "canonicalproducts", localField: "productId", foreignField: "_id", as: "product" } },
       { $unwind: { path: "$product", preserveNullAndEmptyArrays: true } },
-      { $match: { "product.isActive": true } },
-      {
-        $project: {
-          productId: 1,
-          storeName: 1,
-          oldPrice: 1,
-          newPrice: 1,
-          changeAmount: 1,
-          changePercentage: 1,
-          changeType: 1,
-          detectedAt: 1,
-          productName: "$product.name",
-          productImage: "$product.image",
-          productUrl: "$product.url",
-          category: "$product.category",
-        },
-      },
+      { $project: {
+        productId: 1, storeName: 1, oldPrice: 1, newPrice: 1, changeAmount: 1,
+        changePercentage: 1, changeType: 1, detectedAt: 1,
+        productName: "$product.normalizedTitle",
+        category: "$product.category",
+      }},
       { $sort: { detectedAt: -1 } },
     ];
-
     const events = await PriceHistory.aggregate(pipeline);
-
     const summary = {
       totalChanges: events.length,
-      increases: events.filter((e) => e.changeType === "increase").length,
-      decreases: events.filter((e) => e.changeType === "decrease").length,
-      unchanged: events.filter((e) => e.changeType === "unchanged").length,
-      avgChangePercent: events.length
-        ? events.reduce((s, e) => s + Math.abs(e.changePercentage || 0), 0) / events.length
-        : 0,
+      increases: events.filter(e => e.changeType === "increase").length,
+      decreases: events.filter(e => e.changeType === "decrease").length,
+      unchanged: events.filter(e => e.changeType === "unchanged").length,
+      avgChangePercent: events.length ? events.reduce((s, e) => s + Math.abs(e.changePercentage || 0), 0) / events.length : 0,
     };
-
     res.json({ events, summary });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 }
+
+export async function getLiveComparison(req, res) {
+  try {
+    const product = await CanonicalProduct.findById(req.params.id).lean();
+    if (!product) return res.status(404).json({ error: "Product not found" });
+
+    const matches = product.stores
+      .filter(s => s.store !== undefined)
+      .map(s => ({
+        _id: s.productId || product._id,
+        name: product.normalizedTitle,
+        store: s.store,
+        currentPrice: s.currentPrice,
+        originalPrice: s.originalPrice || s.currentPrice,
+        discount: s.discount || 0,
+        url: s.url,
+        image: s.image || "",
+        rating: s.rating || 0,
+        reviewCount: s.reviews || 0,
+        inStock: s.availability,
+        seller: s.seller || "",
+
+        delivery: s.delivery || "",
+        lastUpdated: s.lastUpdated,
+        matchMethod: "canonical",
+        matchConfidence: 100,
+      }));
+
+    // Deduplicate — exclude the store already shown in comparison.product
+    const cheapestOffer = product.stores.find(s => s.store === product.cheapestStore);
+    const uniqueMatches = matches.filter(m => m.store !== cheapestOffer?.store);
+
+    const bestPrice = Math.min(...uniqueMatches.map(m => m.currentPrice).concat(cheapestOffer?.currentPrice || 0));
+    const highestPrice = Math.max(...uniqueMatches.map(m => m.currentPrice).concat(cheapestOffer?.currentPrice || 0));
+    const cheapestStore = cheapestOffer?.store || "";
+
+    const productSpecs = product.specifications || {};
+    res.json({
+      product: {
+        _id: product._id,
+        name: product.normalizedTitle,
+        brand: product.brand,
+        category: product.category,
+        modelNumber: product.modelNumber,
+        currentPrice: product.cheapestPrice,
+        originalPrice: cheapestOffer?.originalPrice || product.cheapestPrice,
+        cheapestStore: product.cheapestStore,
+        storeCount: product.matchedStores,
+        specifications: product.specifications,
+        ...productSpecs,
+        store: cheapestOffer?.store || product.cheapestStore,
+        url: cheapestOffer?.url || "",
+        image: cheapestOffer?.image || "",
+        rating: cheapestOffer?.rating || 0,
+        reviewCount: cheapestOffer?.reviews || 0,
+        inStock: cheapestOffer?.availability ?? true,
+        seller: cheapestOffer?.seller || "",
+        delivery: cheapestOffer?.delivery || "",
+      },
+      matches: uniqueMatches,
+      matchDetails: {
+        method: "canonical",
+        confidence: 100,
+        matched: matches.length,
+        unmatched: 0,
+      },
+      priceComparison: {
+        bestPrice,
+        highestPrice,
+        cheapestStore,
+        maximumSavings: highestPrice - bestPrice,
+        storeCount: matches.length,
+        hasCrossStoreMatch: matches.length > 1 && new Set(matches.map(m => m.store)).size > 1,
+      },
+    });
+  } catch (err) {
+    console.error("[LiveComparison] Error:", err);
+    res.status(500).json({ error: "Comparison failed", details: err.message });
+  }
+}
+
+export async function getSimilarProducts(req, res) {
+  try {
+    const products = await getSimProducts(req.params.id, req.query.limit);
+    res.json(products);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+export async function cleanFalseMatches(req, res) {
+  try {
+    const CanonicalProduct = (await import("../models/CanonicalProduct.js")).default;
+    const allDocs = await CanonicalProduct.find({}).lean();
+    let removed = 0, fixed = 0, deleted = 0;
+    const MARKETING_WORDS = /\b(gaming laptop|best seller|latest|new|2024|2025|2026|offer|sale|online|free delivery|discount|special|premium|limited edition|thin and light|ultrabook|notebook|copilot|ai pc|intel powered|mso|office|business|professional|daily use|black|white|grey|silver|blue|space gray|starlight|midnight)\b/gi;
+
+    function norm(s) {
+      return (s || "").toLowerCase().replace(MARKETING_WORDS, "").replace(/[^a-z0-9]/g, "").trim();
+    }
+
+    function levenshteinSim(a, b) {
+      if (!a && !b) return 1;
+      if (!a || !b) return 0;
+      const m = a.length, n = b.length;
+      const dp = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
+      for (let i = 0; i <= m; i++) dp[i][0] = i;
+      for (let j = 0; j <= n; j++) dp[0][j] = j;
+      for (let i = 1; i <= m; i++) {
+        for (let j = 1; j <= n; j++) {
+          dp[i][j] = a[i - 1] === b[j - 1] ? dp[i - 1][j - 1] : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
+        }
+      }
+      return 1 - dp[m][n] / Math.max(m, n);
+    }
+
+    for (const doc of allDocs) {
+      const stores = doc.stores || [];
+      if (stores.length < 2) continue;
+
+      const named = stores.filter(s => s.name && s.name.length > 5);
+      if (named.length < 2) continue;
+
+      const scores = {};
+      for (const s of named) scores[s.store] = { valid: 0, total: 0 };
+
+      for (let i = 0; i < named.length; i++) {
+        for (let j = i + 1; j < named.length; j++) {
+          const sim = levenshteinSim(norm(named[i].name), norm(named[j].name));
+          if (sim >= 0.4) { scores[named[i].store].valid++; scores[named[j].store].valid++; }
+          scores[named[i].store].total++;
+          scores[named[j].store].total++;
+        }
+      }
+
+      const maxValid = Math.max(...Object.values(scores).map(s => s.valid));
+      const outliers = Object.entries(scores).filter(([, s]) => s.total > 0 && s.valid < Math.max(1, maxValid * 0.5)).map(([store]) => store);
+      if (outliers.length === 0) continue;
+
+      const validStores = stores.filter(s => !outliers.includes(s.store));
+      removed += outliers.length;
+
+      if (validStores.length < 2) {
+        await CanonicalProduct.findByIdAndDelete(doc._id);
+        deleted++;
+      } else {
+        const prices = validStores.map(s => s.currentPrice).filter(p => Number.isFinite(p) && p > 0);
+        await CanonicalProduct.findByIdAndUpdate(doc._id, {
+          $set: {
+            stores: validStores,
+            cheapestPrice: prices.length ? Math.min(...prices) : 0,
+            cheapestStore: prices.length ? validStores.find(s => s.currentPrice === Math.min(...prices))?.store || "" : "",
+            matchedStores: new Set(validStores.map(s => s.store)).size,
+          }
+        });
+        fixed++;
+      }
+    }
+
+    res.json({ removed, fixed, deleted, remaining: allDocs.length - deleted });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+
+

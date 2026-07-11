@@ -5,6 +5,7 @@ import Navbar from './components/Navbar'
 import Dashboard from './pages/Dashboard'
 import Products from './pages/Products'
 import ProductDetail from './pages/ProductDetail'
+import ComparePage from './pages/ComparePage'
 import Reports from './pages/Reports'
 import PriceDrops from './pages/PriceDrops'
 import Logs from './pages/Logs'
@@ -13,7 +14,7 @@ import Login from './pages/Login'
 import Register from './pages/Register'
 import { lookupUrl } from './services/api'
 import { useAuth } from './contexts/AuthContext'
-import './App.css'
+import '../App.css'
 
 const STORE_PATTERNS = [/amazon\.(in|com)\//, /flipkart\.com\//, /croma\.com\//]
 
@@ -90,11 +91,14 @@ function App() {
             <Route path="/" element={<ProtectedRoute><AnimatedPage><Dashboard onSearch={handleSearch} /></AnimatedPage></ProtectedRoute>} />
             <Route path="/products" element={<ProtectedRoute><AnimatedPage><Products globalSearch={globalSearch} /></AnimatedPage></ProtectedRoute>} />
             <Route path="/products/:id" element={<ProtectedRoute><AnimatedPage><ProductDetail /></AnimatedPage></ProtectedRoute>} />
+            <Route path="/compare/:id" element={<ProtectedRoute><AnimatedPage><ComparePage /></AnimatedPage></ProtectedRoute>} />
+            <Route path="/compare" element={<Navigate to="/products" replace />} />
             <Route path="/price-drops" element={<ProtectedRoute><AnimatedPage><PriceDrops /></AnimatedPage></ProtectedRoute>} />
             <Route path="/reports" element={<AdminRoute><AnimatedPage><Reports /></AnimatedPage></AdminRoute>} />
             <Route path="/logs" element={<AdminRoute><AnimatedPage><Logs /></AnimatedPage></AdminRoute>} />
             <Route path="/settings" element={<ProtectedRoute><AnimatedPage><Settings /></AnimatedPage></ProtectedRoute>} />
             <Route path="/login" element={<GuestRoute><AnimatedPage><Login /></AnimatedPage></GuestRoute>} />
+
             <Route path="/register" element={<GuestRoute><AnimatedPage><Register /></AnimatedPage></GuestRoute>} />
           </Routes>
         </AnimatePresence>

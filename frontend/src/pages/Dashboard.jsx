@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Search, TrendingDown, Store, Package, BarChart3, Sparkles, Zap, ArrowRight, Clock, BookOpen, Laptop, Shirt, Home, HeartPulse, Briefcase, Dumbbell, Gamepad2, Car, Palette, ShoppingBag } from 'lucide-react'
+import { Search, TrendingDown, Store, Package, BarChart3, Sparkles, Zap, ArrowRight, Clock, Laptop, Home, Refrigerator, WashingMachine, Headphones, Monitor, Printer, Speaker, Watch, Camera, Tablet, Wind, CookingPot, Droplet, Wifi, Battery, Keyboard, Mouse } from 'lucide-react'
 import { getProducts, getReports } from '../services/api'
 import ProductImage from '../components/ProductImage'
 
@@ -20,32 +20,59 @@ function timeAgo(date) {
 }
 
 const CATEGORY_ICONS = {
-  Automotive: Car,
-  Beauty: Palette,
-  Books: BookOpen,
-  Electronics: Laptop,
-  Fashion: Shirt,
-  Grocery: ShoppingBag,
-  Health: HeartPulse,
-  Home: Home,
-  Office: Briefcase,
-  Sports: Dumbbell,
-  Toys: Gamepad2,
+  Mobile: Package,
+  Laptops: Laptop,
+  TVs: Home,
+  'Washing Machine': WashingMachine,
+  Refrigerator: Refrigerator,
+  'Air Conditioner': Wind,
+  Monitor: Monitor,
+  Printer: Printer,
+  Speaker: Speaker,
+  Soundbar: Speaker,
+  Earbuds: Headphones,
+  Headphones: Headphones,
+  'Smart Watch': Watch,
+  Camera: Camera,
+  Tablet: Tablet,
+  Microwave: CookingPot,
+  'Air Cooler': Wind,
+  'Water Purifier': Droplet,
+  'Vacuum Cleaner': Zap,
+  Dishwasher: CookingPot,
+  Router: Wifi,
+  'Power Bank': Battery,
+  Keyboard: Keyboard,
+  Mouse: Mouse,
 }
 
 const CATEGORY_GRADIENTS = {
-  Automotive: { from: '#dc2626', to: '#b91c1c' },
-  Beauty: { from: '#ec4899', to: '#db2777' },
-  Books: { from: '#f59e0b', to: '#d97706' },
-  Electronics: { from: '#3b82f6', to: '#2563eb' },
-  Fashion: { from: '#4F46E5', to: '#4338CA' },
-  Grocery: { from: '#22c55e', to: '#16a34a' },
-  Health: { from: '#10b981', to: '#059669' },
-  Home: { from: '#6366f1', to: '#4f46e5' },
-  Office: { from: '#64748b', to: '#475569' },
-  Sports: { from: '#f97316', to: '#ea580c' },
-  Toys: { from: '#a855f7', to: '#9333ea' },
+  Mobile: { from: '#3b82f6', to: '#2563eb' },
+  Laptops: { from: '#4F46E5', to: '#4338CA' },
+  TVs: { from: '#6366f1', to: '#4f46e5' },
+  'Washing Machine': { from: '#06b6d4', to: '#0891b2' },
+  Refrigerator: { from: '#22c55e', to: '#16a34a' },
+  'Air Conditioner': { from: '#0ea5e9', to: '#0284c7' },
+  Monitor: { from: '#8b5cf6', to: '#7c3aed' },
+  Printer: { from: '#ec4899', to: '#db2777' },
+  Speaker: { from: '#f97316', to: '#ea580c' },
+  Soundbar: { from: '#eab308', to: '#ca8a04' },
+  Earbuds: { from: '#14b8a6', to: '#0d9488' },
+  Headphones: { from: '#a855f7', to: '#9333ea' },
+  'Smart Watch': { from: '#06b6d4', to: '#0891b2' },
+  Camera: { from: '#64748b', to: '#475569' },
+  Tablet: { from: '#6366f1', to: '#4f46e5' },
+  Microwave: { from: '#f97316', to: '#ea580c' },
+  'Air Cooler': { from: '#0ea5e9', to: '#0284c7' },
+  'Water Purifier': { from: '#3b82f6', to: '#1d4ed8' },
+  'Vacuum Cleaner': { from: '#64748b', to: '#475569' },
+  Dishwasher: { from: '#14b8a6', to: '#0d9488' },
+  Router: { from: '#8b5cf6', to: '#6d28d9' },
+  'Power Bank': { from: '#f59e0b', to: '#d97706' },
+  Keyboard: { from: '#4F46E5', to: '#4338CA' },
+  Mouse: { from: '#6366f1', to: '#4f46e5' },
 }
+
 
 export default function Dashboard({ onSearch }) {
   const [total, setTotal] = useState(0)
@@ -56,21 +83,30 @@ export default function Dashboard({ onSearch }) {
   const [reportData, setReportData] = useState(null)
   const [searchVal, setSearchVal] = useState('')
 
+  const ALLOWED_CATEGORIES = ['Mobiles', 'Laptops', 'TVs', 'Washing Machine', 'Refrigerator', 'Air Conditioner', 'Microwave', 'Monitor', 'Printer', 'Speaker', 'Soundbar', 'Earbuds', 'Headphones', 'Smart Watch', 'Camera', 'Tablet', 'Air Cooler', 'Water Purifier', 'Vacuum Cleaner', 'Dishwasher', 'Router', 'Power Bank', 'Keyboard', 'Mouse']
+
   useEffect(() => {
     getProducts({ limit: 8, sort: '-priceChange' })
       .then((res) => {
+        const allowedSet = new Set(ALLOWED_CATEGORIES.map(c => c.toLowerCase()))
+        const cats = (res.data.categories || []).filter((c) => allowedSet.has(String(c).toLowerCase()))
         setTotal(res.data.total || 0)
         setStores(res.data.stores || [])
-        setCategories(res.data.categories || [])
+        setCategories(cats)
         const list = res.data.products || res.data || []
-        setHotDeals(list.filter((p) => p.priceChange < 0).slice(0, 6))
+        setHotDeals(list.filter((p) => p.priceChange < 0 && allowedSet.has(String(p.category).toLowerCase())).slice(0, 6))
       })
       .catch(() => {})
     getProducts({ limit: 5, sort: '-lastChecked' })
-      .then((res) => setRecent(res.data.products || res.data || []))
+      .then((res) => {
+        const allowedSet = new Set(ALLOWED_CATEGORIES.map(c => c.toLowerCase()))
+        const list = res.data.products || res.data || []
+        setRecent(list.filter((p) => allowedSet.has(String(p.category).toLowerCase())))
+      })
       .catch(() => {})
     getReports().then((res) => setReportData(res.data)).catch(() => {})
   }, [])
+
 
   const handleSubmit = (e) => {
     e.preventDefault()
@@ -250,7 +286,7 @@ export default function Dashboard({ onSearch }) {
             <h2><Clock size={18} /> Recently Updated</h2>
             <Link to="/products" className="dh-section-link">View all <ArrowRight size={14} /></Link>
           </div>
-          {recent.length === 0 ? (
+          {recent.length == 0 ? (
             <p className="text-muted">No products yet.</p>
           ) : (
             <div className="dh-recent-list">

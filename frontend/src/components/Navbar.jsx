@@ -1,15 +1,17 @@
 import { useState } from 'react'
-import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom'
+import { NavLink, Link, useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Search, Menu, X, Settings, TrendingDown, BarChart3, LayoutDashboard, Package, ScrollText, LogIn, LogOut, User } from 'lucide-react'
+import { Search, Menu, X, Settings, TrendingDown, BarChart3, LayoutDashboard, Package, ScrollText, GitCompare, LogIn, LogOut, User } from 'lucide-react'
 import { lookupUrl } from '../services/api'
+import PriceAlerts from './PriceAlerts'
 import { useAuth } from '../contexts/AuthContext'
 
 const links = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/products', label: 'Products', icon: Package },
-  { to: '/reports', label: 'Analytics', icon: BarChart3, adminOnly: true },
+  { to: '/compare', label: 'Compare', icon: GitCompare },
   { to: '/price-drops', label: 'Price Drops', icon: TrendingDown },
+  { to: '/reports', label: 'Analytics', icon: BarChart3, adminOnly: true },
   { to: '/logs', label: 'Logs', icon: ScrollText, adminOnly: true },
 ]
 
@@ -102,6 +104,7 @@ export default function Navbar({ onSearch }) {
           </form>
 
           <div className="topbar-actions">
+            <PriceAlerts />
             {user ? (
               <>
                 <Link to="/settings" className="topbar-icon-btn">

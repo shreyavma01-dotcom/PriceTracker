@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
 import { getProducts } from '../services/api'
 import ProductImage from '../components/ProductImage'
+import StoreLogo from '../components/StoreLogo'
 
 export default function PriceDrops() {
   const [products, setProducts] = useState([])
@@ -30,7 +31,7 @@ export default function PriceDrops() {
                   <ProductImage src={p.image} name={p.name} />
                 </div>
                 <div className="product-info">
-                  <span className={`deal-store-badge store-${p.store}`}>{p.store}</span>
+                  <StoreLogo store={p.store} size={12} label={p.store} />
                   <h3 className="product-name">{p.name}</h3>
                   <div className="product-price-row">
                     <span className="current-price">₹{p.currentPrice?.toFixed(2)}</span>

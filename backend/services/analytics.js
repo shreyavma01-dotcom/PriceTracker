@@ -1,31 +1,54 @@
-import Product from "../models/Products.js";
+import CanonicalProduct from "../models/CanonicalProduct.js";
 import PriceHistory from "../models/PriceHistory.js";
 
 export async function getTopRises(limit = 10) {
-  return Product.find({ priceChange: { $gt: 0 }, isActive: true })
-    .sort({ priceChange: -1 })
-    .limit(limit)
-    .lean();
+  const recentPriceIncreases = await PriceHistory.aggregate([
+    { $match: { changeType: "increase" } },
+    { $sort: { changePercentage: -1 } },
+    { $group: { _id: "$productId", storeName: { $first: "$storeName" }, changePercentage: { $first: "$changePercentage" } } },
+    { $limit: limit },
+  ]);
+  if (recentPriceIncreases.length === 0) return [];
+  const productIds = recentPriceIncreases.map(r => r._id);
+  const products = await CanonicalProduct.find({ _id: { $in: productIds } }).lean();
+  const productMap = {};
+  for (const p of products) productMap[p._id.toString()] = p;
+  return recentPriceIncreases.map(r => ({
+    name: productMap[r._id.toString()]?.normalizedTitle || "Unknown",
+    store: r.storeName,
+    priceChange: r.changePercentage,
+  })).filter(r => r.name !== "Unknown");
 }
 
 export async function getTopDrops(limit = 10) {
-  return Product.find({ priceChange: { $lt: 0 }, isActive: true })
-    .sort({ priceChange: 1 })
-    .limit(limit)
-    .lean();
+  const recentPriceDrops = await PriceHistory.aggregate([
+    { $match: { changeType: "decrease" } },
+    { $sort: { changePercentage: -1 } },
+    { $group: { _id: "$productId", storeName: { $first: "$storeName" }, changePercentage: { $first: "$changePercentage" } } },
+    { $limit: limit },
+  ]);
+  if (recentPriceDrops.length === 0) return [];
+  const productIds = recentPriceDrops.map(r => r._id);
+  const products = await CanonicalProduct.find({ _id: { $in: productIds } }).lean();
+  const productMap = {};
+  for (const p of products) productMap[p._id.toString()] = p;
+  return recentPriceDrops.map(r => ({
+    name: productMap[r._id.toString()]?.normalizedTitle || "Unknown",
+    store: r.storeName,
+    priceChange: -Math.abs(r.changePercentage),
+  })).filter(r => r.name !== "Unknown");
 }
 
 export async function getAvgByCategory() {
-  return Product.aggregate([
-    { $match: { isActive: true } },
+  return CanonicalProduct.aggregate([
+    { $match: { cheapestPrice: { $gt: 0 } } },
     {
       $group: {
         _id: "$category",
-        avgPrice: { $avg: "$currentPrice" },
-        minPrice: { $min: "$currentPrice" },
-        maxPrice: { $max: "$currentPrice" },
+        avgPrice: { $avg: "$cheapestPrice" },
+        minPrice: { $min: "$cheapestPrice" },
+        maxPrice: { $max: "$cheapestPrice" },
         count: { $sum: 1 },
-        avgRating: { $avg: { $ifNull: ["$rating", null] } },
       },
     },
     { $sort: { avgPrice: -1 } },
@@ -36,7 +59,6 @@ export async function getAvgByCategory() {
         minPrice: { $round: ["$minPrice", 2] },
         maxPrice: { $round: ["$maxPrice", 2] },
         count: 1,
-        avgRating: { $round: [{ $ifNull: ["$avgRating", 0] }, 1] },
         _id: 0,
       },
     },
@@ -44,10 +66,24 @@ export async function getAvgByCategory() {
 }
 
 export async function getStoreBreakdown() {
-  return Product.aggregate([
-    { $match: { isActive: true } },
-    { $group: { _id: "$store", count: { $sum: 1 }, avgPrice: { $avg: "$currentPrice" } } },
-    { $project: { store: "$_id", count: 1, avgPrice: { $round: ["$avgPrice", 0] }, _id: 0 } },
+  return CanonicalProduct.aggregate([
+    { $unwind: "$stores" },
+    { $match: { "stores.currentPrice": { $gt: 0 } } },
+    {
+      $group: {
+        _id: "$stores.store",
+        count: { $sum: 1 },
+        avgPrice: { $avg: "$stores.currentPrice" },
+      },
+    },
+    {
+      $project: {
+        store: "$_id",
+        count: 1,
+        avgPrice: { $round: ["$avgPrice", 0] },
+        _id: 0,
+      },
+    },
   ]);
 }
 
@@ -110,7 +146,17 @@ export async function getPriceTrends(days = 30) {
         netAmount: { $sum: "$changeAmount" },
       },
     },
-    { $project: { store: "$_id", totalChanges: 1, avgChangePercent: { $round: ["$avgChangePercent", 2] }, totalUp: 1, totalDown: 1, netAmount: { $round: ["$netAmount", 2] }, _id: 0 } },
+    {
+      $project: {
+        store: "$_id",
+        totalChanges: 1,
+        avgChangePercent: { $round: ["$avgChangePercent", 2] },
+        totalUp: 1,
+        totalDown: 1,
+        netAmount: { $round: ["$netAmount", 2] },
+        _id: 0,
+      },
+    },
     { $sort: { totalChanges: -1 } },
   ]);
 
@@ -118,62 +164,37 @@ export async function getPriceTrends(days = 30) {
 }
 
 export async function getCrossStoreSavings() {
-  // Find groups of similar products across stores and calculate savings
-  const products = await Product.find({ isActive: true }).lean();
-
-  const nameMap = {};
-  for (const p of products) {
-    const key = p.name
-      .toLowerCase()
-      .replace(/[^a-z0-9\s]/g, "")
-      .split(/\s+/)
-      .filter((w) => w.length > 3)
-      .slice(0, 4)
-      .sort()
-      .join(" ");
-
-    if (!nameMap[key]) nameMap[key] = [];
-    nameMap[key].push(p);
-  }
+  const products = await CanonicalProduct.find({ matchedStores: { $gte: 2 } }).lean();
 
   const crossStoreSavings = [];
-  for (const key of Object.keys(nameMap)) {
-    const group = nameMap[key];
-    if (group.length < 2) continue;
+  for (const p of products) {
+    const stores = (p.stores || []).filter(s => s.currentPrice > 0);
+    if (stores.length < 2) continue;
 
-    const uniqueStores = [...new Set(group.map((p) => p.store))];
-    if (uniqueStores.length < 2) continue;
-
-    const sorted = group.sort((a, b) => a.currentPrice - b.currentPrice);
+    const sorted = [...stores].sort((a, b) => a.currentPrice - b.currentPrice);
     const cheapest = sorted[0];
 
     crossStoreSavings.push({
-      productName: cheapest.name,
-      category: cheapest.category,
-      image: cheapest.image,
+      productName: p.normalizedTitle || "Unknown",
+      category: p.category,
+      image: cheapest.image || "",
       bestDeal: {
         store: cheapest.store,
         price: cheapest.currentPrice,
         url: cheapest.url,
       },
-      otherOptions: sorted.slice(1).map((p) => ({
-        store: p.store,
-        price: p.currentPrice,
-        url: p.url,
-        extraPercent: Math.round(
-          ((p.currentPrice - cheapest.currentPrice) / cheapest.currentPrice) * 100
-        ),
-        extraAmount: p.currentPrice - cheapest.currentPrice,
+      otherOptions: sorted.slice(1).map((s) => ({
+        store: s.store,
+        price: s.currentPrice,
+        url: s.url,
+        extraPercent: Math.round(((s.currentPrice - cheapest.currentPrice) / cheapest.currentPrice) * 100),
+        extraAmount: s.currentPrice - cheapest.currentPrice,
       })),
       maxSavingsPercent: Math.round(
-        ((sorted[sorted.length - 1].currentPrice - cheapest.currentPrice) /
-          cheapest.currentPrice) *
-          100
+        ((sorted[sorted.length - 1].currentPrice - cheapest.currentPrice) / cheapest.currentPrice) * 100
       ),
     });
   }
 
-  return crossStoreSavings.sort(
-    (a, b) => b.maxSavingsPercent - a.maxSavingsPercent
-  );
+  return crossStoreSavings.sort((a, b) => b.maxSavingsPercent - a.maxSavingsPercent);
 }

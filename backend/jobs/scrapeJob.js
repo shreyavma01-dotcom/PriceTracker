@@ -1,32 +1,27 @@
 import ScrapeLog from "../models/ScrapeLog.js";
-import { scrapeAllStores, updateDatabase } from "../services/scraper.js";
+import { scrapeAllCategories } from "../lib/scrapers/ScrapeOrchestrator.js";
 
 export async function runScrapeJob(store) {
   const start = Date.now();
+  const results = await scrapeAllCategories(50);
 
-  const { results, errors } = await scrapeAllStores(store);
-  const { created, updated } = await updateDatabase(results);
-
-  const storeBreakdown = {};
-  for (const r of results) {
-    if (!storeBreakdown[r.store]) storeBreakdown[r.store] = { itemsScraped: 0, errorCount: 0 };
-    storeBreakdown[r.store].itemsScraped++;
-  }
-  for (const e of errors) {
-    const store = e.store || "unknown";
-    if (!storeBreakdown[store]) storeBreakdown[store] = { itemsScraped: 0, errorCount: 0 };
-    storeBreakdown[store].errorCount++;
-  }
+  const totalSaved = results.reduce((sum, r) => sum + (r.saved || 0), 0);
+  const totalSearched = results.reduce((sum, r) => sum + (r.searchResults || 0), 0);
 
   await ScrapeLog.create({
-    status: errors.length > results.length / 2 ? "partial" : errors.length > 0 ? "partial" : "success",
+    status: totalSaved > 0 ? "success" : "partial",
     store: store || "all",
-    itemsScraped: results.length,
-    failures: errors.slice(0, 50),
+    itemsScraped: totalSaved,
+    failures: [],
     duration: Date.now() - start,
-    message: `${created} created, ${updated} updated, ${errors.length} errors`,
-    storeBreakdown: Object.entries(storeBreakdown).map(([store, data]) => ({ store, ...data })),
+    message: `${totalSaved} products saved across ${results.length} categories (${totalSearched} search results)`,
+    storeBreakdown: results.map(r => ({
+      category: r.category,
+      saved: r.saved,
+      target: r.target,
+      searched: r.searchResults,
+    })),
   });
 
-  console.log(`[ScrapeJob] ${results.length} items, ${created} new, ${updated} updated, ${errors.length} errors, ${Date.now() - start}ms`);
+  console.log(`[ScrapeJob] ${totalSaved} products saved (${totalSearched} search results) in ${Date.now() - start}ms`);
 }
